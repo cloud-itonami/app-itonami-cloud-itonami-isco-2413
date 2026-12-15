@@ -1,0 +1,116 @@
+; Pure Kotoba S-form Companion Ontology for cloud-itonami/app-itonami-cloud-itonami-isco-2413
+; Conforms to kotoba/oac/v1 S-form (zero EDN reader tags, Data != Authority).
+; Primary executable OSDK SSOT: osdk/ontology.mts + osdk/runtime.mts
+
+(ontology cloud.itonami.communityfinancialanalysis.ontology
+  (:version 1)
+  (:schema-version "kotoba/oac/v1")
+  (:status :active-companion)
+  (:as-of "2026-12-15")
+  (:authority "cloud-itonami/app-itonami-cloud-itonami-isco-2413")
+  (:iri-base "https://itonami.cloud/ns/community-financial-analysis#")
+
+  (class :community-financial-analysis/SecurityInstrument
+    (:extends [:kotoba/Resource])
+    (:implements [:community-financial-analysis/DomainGovernedArtifact])
+    (:primary-key :community-financial-analysis/entityId)
+    (:required [:community-financial-analysis/entityId :community-financial-analysis/tickerSymbol :community-financial-analysis/issuerName :community-financial-analysis/validRatingsScale :community-financial-analysis/knownConflicts :community-financial-analysis/lastUpdated])
+    (:invariant "proposedRating ∈ validRatingsScale(securityInstrument)")
+    (:meaning "Hard invariant enforcing that any proposed rating must be a member of the security's registered valid-ratings scale."))
+
+  (class :community-financial-analysis/RatingProposal
+    (:extends [:kotoba/Resource])
+    (:implements [:community-financial-analysis/DomainGovernedArtifact])
+    (:primary-key :community-financial-analysis/entityId)
+    (:required [:community-financial-analysis/entityId :community-financial-analysis/proposedRating :community-financial-analysis/disclosedConflicts :community-financial-analysis/rationale :community-financial-analysis/submittedAt :community-financial-analysis/isApproved])
+    (:invariant "knownConflicts(securityInstrument) ⊆ disclosedConflicts(ratingProposal)")
+    (:meaning "Hard invariant enforcing that the disclosed-conflicts set must be a superset of the security's registered known-conflicts set."))
+
+  (class :community-financial-analysis/ConflictDisclosure
+    (:extends [:kotoba/Resource])
+    (:implements [:community-financial-analysis/DomainGovernedArtifact])
+    (:primary-key :community-financial-analysis/entityId)
+    (:required [:community-financial-analysis/entityId :community-financial-analysis/conflictType :community-financial-analysis/severityLevel :community-financial-analysis/disclosedBy :community-financial-analysis/disclosedAt])
+    (:invariant "sessionStage ∈ {intake, advise, govern, decide, commit, hold}")
+    (:meaning "S-form state machine governing the langgraph pipeline stages from intake through decide to commit or hold."))
+
+  (class :community-financial-analysis/AdvisorSession
+    (:extends [:kotoba/Resource])
+    (:implements [:community-financial-analysis/DomainGovernedArtifact])
+    (:primary-key :community-financial-analysis/entityId)
+    (:required [:community-financial-analysis/entityId :community-financial-analysis/sessionStage :community-financial-analysis/analystId :community-financial-analysis/startedAt :community-financial-analysis/completedAt :community-financial-analysis/requiresApproval])
+    (:invariant "∀ entry: entry.eventSequence > max(eventSequence of prior entries) ∧ payloadHash matches canonical serialization")
+    (:meaning "Ensures audit ledger entries are append-only and integrity-verified via payload hashing."))
+
+  (class :community-financial-analysis/GovernanceDecision
+    (:extends [:kotoba/Resource])
+    (:implements [:community-financial-analysis/DomainGovernedArtifact])
+    (:primary-key :community-financial-analysis/entityId)
+    (:required [:community-financial-analysis/entityId :community-financial-analysis/decisionOutcome :community-financial-analysis/governorVersion :community-financial-analysis/decidedAt :community-financial-analysis/auditTrailRef])
+    (:invariant "requiresApproval(governanceDecision) = true → analystId ≠ null ∧ approvalTimestamp ≠ null")
+    (:meaning "Interrupt mechanism requiring explicit human analyst approval before a governance decision is committed."))
+
+  (class :community-financial-analysis/AuditLedgerEntry
+    (:extends [:kotoba/Resource])
+    (:implements [:community-financial-analysis/DomainGovernedArtifact])
+    (:primary-key :community-financial-analysis/entityId)
+    (:required [:community-financial-analysis/entityId :community-financial-analysis/eventSequence :community-financial-analysis/eventType :community-financial-analysis/payloadHash :community-financial-analysis/recordedAt])
+    (:invariant "Data != Authority; requires VALIDATE_ONLY before execution.")
+    (:meaning "An immutable record in the audit ledger capturing state transitions and governance actions."))
+
+  (relation :community-financial-analysis/securityHasRatingProposal
+    (:from :community-financial-analysis/SecurityInstrument)
+    (:to :community-financial-analysis/RatingProposal)
+    (:foreign-key :community-financial-analysis/entityId))
+
+  (relation :community-financial-analysis/ratingProposalHasConflictDisclosure
+    (:from :community-financial-analysis/RatingProposal)
+    (:to :community-financial-analysis/ConflictDisclosure)
+    (:foreign-key :community-financial-analysis/entityId))
+
+  (relation :community-financial-analysis/advisorSessionProcessesSecurity
+    (:from :community-financial-analysis/AdvisorSession)
+    (:to :community-financial-analysis/SecurityInstrument)
+    (:foreign-key :community-financial-analysis/entityId))
+
+  (relation :community-financial-analysis/advisorSessionProducesDecision
+    (:from :community-financial-analysis/AdvisorSession)
+    (:to :community-financial-analysis/GovernanceDecision)
+    (:foreign-key :community-financial-analysis/entityId))
+
+  (relation :community-financial-analysis/governanceDecisionRecordedInLedger
+    (:from :community-financial-analysis/GovernanceDecision)
+    (:to :community-financial-analysis/AuditLedgerEntry)
+    (:foreign-key :community-financial-analysis/entityId))
+
+  (action :community-financial-analysis/submit-rating-proposal
+    (:target :community-financial-analysis/RatingProposal)
+    (:execution-protocol :validate-only-then-execute)
+    (:authority :none-data-only)
+    (:meaning "Creates a new rating proposal for a security instrument, validating the proposed rating against the registered valid-ratings scale."))
+
+  (action :community-financial-analysis/disclose-conflict
+    (:target :community-financial-analysis/ConflictDisclosure)
+    (:execution-protocol :validate-only-then-execute)
+    (:authority :none-data-only)
+    (:meaning "Records a conflict disclosure against a rating proposal, ensuring the disclosed set is a superset of known conflicts."))
+
+  (action :community-financial-analysis/initiate-advisor-session
+    (:target :community-financial-analysis/AdvisorSession)
+    (:execution-protocol :validate-only-then-execute)
+    (:authority :none-data-only)
+    (:meaning "Opens a new cognitive advisory session for a security instrument, entering the intake stage of the langgraph pipeline."))
+
+  (action :community-financial-analysis/render-governance-decision
+    (:target :community-financial-analysis/GovernanceDecision)
+    (:execution-protocol :validate-only-then-execute)
+    (:authority :none-data-only)
+    (:meaning "Produces a commit or hold decision from the governor stage, enforcing rating validity and conflict disclosure invariants."))
+
+  (action :community-financial-analysis/append-audit-entry
+    (:target :community-financial-analysis/AuditLedgerEntry)
+    (:execution-protocol :validate-only-then-execute)
+    (:authority :none-data-only)
+    (:meaning "Appends an immutable event record to the audit ledger with payload hash verification."))
+
+)
